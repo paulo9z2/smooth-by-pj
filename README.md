@@ -13,10 +13,9 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 <p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
 
-## Hardware monitoring (not tested)
+## GameOverlayTest integration (not tested)
 
-Smooth already reads CPU, memory, GPU and disks from Windows counters in `crates/platform/src/stats.rs`.
-The GameOverlayTest sample was reviewed for its PDH/ETW monitoring code; no code from it was integrated, and that
+The GameOverlayTest sample was reviewed for its monitoring code. No code from it was integrated into Smooth, and this
 integration is not tested.
 
 ## What it does
