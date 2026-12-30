@@ -13,10 +13,9 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 <p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
 
-## GameOverlayTest integration (not tested)
+## Not tested
 
-The GameOverlayTest sample was reviewed for its monitoring code. No code from it was integrated into Smooth, and this
-integration is not tested.
+These changes to Smooth have not been tested.
 
 ## What it does
 
