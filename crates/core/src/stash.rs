@@ -59,6 +59,9 @@ pub struct StashItem {
     pub kind: StashKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Picture>,
+    /// Short name of the program that owned the clipboard when it was copied.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
 }
 
 /// A part of the list.
@@ -92,6 +95,18 @@ impl StashItem {
         let t = t.trim();
         let web = ["https://", "http://"].iter().any(|s| t.get(..s.len()).is_some_and(|p| p.eq_ignore_ascii_case(s)));
         (web && t.len() > 10 && !t.contains(char::is_whitespace)).then_some(t)
+    }
+    /// The path, when the text is a single absolute Windows path (without touching disk).
+    pub fn path(&self) -> Option<&str> {
+        let StashKind::Text(t) = &self.kind else { return None };
+        let t = t.trim();
+        if t.is_empty() || t.contains(['\r', '\n', '"']) {
+            return None;
+        }
+        let b = t.as_bytes();
+        let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/');
+        let unc = t.starts_with(r"\\") && t[2..].contains('\\');
+        (drive || unc).then_some(t)
     }
     /// The colour, when the text is `#rrggbb` and nothing else.
     pub fn color(&self) -> Option<Color> {
@@ -266,7 +281,7 @@ impl Stash {
             None => {
                 // The number may be missing in the file, and two things must not have the same.
                 self.next = self.items.iter().map(|i| i.id).fold(self.next, u64::max) + 1;
-                StashItem { id: self.next, at, pinned: false, kind, picture: None }
+                StashItem { id: self.next, at, pinned: false, kind, picture: None, source: String::new() }
             }
         };
         new.at = at;
@@ -282,11 +297,7 @@ impl Stash {
         let most = self.most.unwrap_or(Self::OTHERS);
         // 0 means: no limit on how many are kept, only on their size and on what is pinned.
         let unlimited = most == 0;
-        let (most, bytes) = if image {
-            (if unlimited { usize::MAX } else { Self::pictures(most) }, Self::PICTURE_BYTES)
-        } else {
-            (if unlimited { usize::MAX } else { most }, Self::TEXT_BYTES)
-        };
+        let (most, bytes) = if image { (if unlimited { usize::MAX } else { Self::pictures(most) }, Self::PICTURE_BYTES) } else { (if unlimited { usize::MAX } else { most }, Self::TEXT_BYTES) };
         let mut gone = vec![];
         loop {
             let of: Vec<usize> = (0..self.items.len()).filter(|&i| !self.items[i].pinned && self.items[i].is_image() == image).collect();
@@ -326,6 +337,13 @@ impl Stash {
     /// Pinned things survive.
     pub fn clear(&mut self) -> Vec<String> {
         let (keep, gone) = std::mem::take(&mut self.items).into_iter().partition(|i| i.pinned);
+        self.items = keep;
+        images(&gone)
+    }
+    /// Remove unpinned items copied within the last `secs` seconds.
+    pub fn clear_recent(&mut self, now: i64, secs: i64) -> Vec<String> {
+        let since = now - secs;
+        let (gone, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.items).into_iter().partition(|i| !i.pinned && i.at > 0 && i.at >= since);
         self.items = keep;
         images(&gone)
     }
@@ -500,7 +518,7 @@ mod tests {
     }
     #[test]
     fn knows_what_it_is() {
-        let of = |k| StashItem { id: 1, at: 0, pinned: false, kind: k, picture: None };
+        let of = |k| StashItem { id: 1, at: 0, pinned: false, kind: k, picture: None, source: String::new() };
         assert_eq!(of(text(" https://a.example/x \n")).link(), Some("https://a.example/x"));
         assert_eq!(of(text("see https://a.example/x")).link(), None);
         assert!(of(text("#7aa2f7")).color().is_some() && of(text("#7aa2f")).color().is_none() && of(text("#general")).color().is_none());
@@ -518,7 +536,7 @@ mod tests {
     }
     #[test]
     fn copied_web_links_have_case_insensitive_schemes() {
-        let of = |t: &str| StashItem { id: 1, at: 0, pinned: false, kind: text(t), picture: None };
+        let of = |t: &str| StashItem { id: 1, at: 0, pinned: false, kind: text(t), picture: None, source: String::new() };
         let urls = ["https://Example.com/Path?Q=A", "HTTPS://Example.com/Path?Q=A", "hTtP://Example.com/Path?Q=A"];
         for url in urls {
             assert_eq!(of(&format!(" {url} ")).link(), Some(url));
@@ -584,5 +602,46 @@ mod tests {
         let s: Stash = serde_json::from_str(r#"{"items":[{"id":7,"at":5,"pinned":true,"kind":{"Image":"x.png"}}],"next":7}"#).unwrap();
         assert_eq!((s.items[0].picture, s.items[0].pinned), (None, true));
         assert!(!serde_json::to_string(&s).unwrap().contains("picture"));
+    }
+    #[test]
+    fn unlimited_keeps_items_within_byte_caps() {
+        let mut s = Stash { most: Some(0), ..Stash::default() };
+        for i in 0..Stash::OTHERS + 20 {
+            assert!(s.push(text(&format!("{i}")), 1, None).is_empty());
+        }
+        assert_eq!(s.items.len(), Stash::OTHERS + 20);
+        let big = Some(Picture { bytes: Stash::PICTURE_BYTES / 2, ..SHOT });
+        for i in 0..Stash::PICTURES + 1 {
+            s.push(image(i), 2, Some(SHOT));
+        }
+        assert_eq!(s.items.iter().filter(|i| i.is_image()).count(), Stash::PICTURES + 1);
+        let gone = s.push(image("big1"), 3, big);
+        assert!(gone.is_empty());
+        let gone = s.push(image("big2"), 4, Some(Picture { bytes: Stash::PICTURE_BYTES, ..SHOT }));
+        assert!(!gone.is_empty(), "byte cap still applies");
+        assert_eq!(s.items[0].kind, image("big2"), "newest stays");
+    }
+    #[test]
+    fn knows_paths_without_touching_disk() {
+        let of = |t: &str| StashItem { id: 1, at: 0, pinned: false, kind: text(t), picture: None, source: String::new() };
+        for p in [r"C:\a\b.png", r"D:\", "C:/x/y", r"\\server\share\a.txt", r" \\server\share "] {
+            assert_eq!(of(p).path(), Some(p.trim()), "{p}");
+        }
+        for not in ["", ".", "README.md", "https://example.com", r"\\server", "C:\\a\nC:\\b", "\"C:\\a\""] {
+            assert_eq!(of(not).path(), None, "{not}");
+        }
+    }
+    #[test]
+    fn clears_recent_unpinned_only() {
+        let mut s = Stash::default();
+        s.push(text("old"), 100, None);
+        s.push(text("no-ts"), 0, None);
+        s.push(text("pinned-new"), 990, None);
+        s.items[0].pinned = true;
+        s.push(text("new"), 950, None);
+        s.push(image("shot"), 980, Some(SHOT));
+        let gone = s.clear_recent(1000, 60);
+        assert_eq!(gone, ["shot.png"]);
+        assert_eq!(s.items.iter().map(|i| i.line()).collect::<Vec<_>>(), ["pinned-new", "no-ts", "old"]);
     }
 }

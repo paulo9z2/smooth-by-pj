@@ -16,6 +16,7 @@ use smooth_platform::util;
 struct Item {
     glyph: char,
     label: String,
+    keys: &'static str,
     act: Act,
     bad: bool,
 }
@@ -45,9 +46,11 @@ pub fn program(p: &Process) -> Option<Act> {
     p.exe.contains('\\').then(|| Act::Open(What::Menu(Menu::Program(p.clone()))))
 }
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
-    let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false });
+    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), keys: "", act, bad: false });
+    let ik = |glyph, label: &str, keys: &'static str, act| Some(Item { glyph, label: label.into(), keys, act, bad: false });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), keys: "", act, bad: true });
+    let badk = |glyph, label: &str, keys: &'static str, act| Some(Item { glyph, label: label.into(), keys, act, bad: true });
+    let says = |glyph, label| Some(Item { glyph, label, keys: "", act: Act::None, bad: false });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -140,7 +143,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { glyph: QUESTION, label: question(st, id), keys: "", act: Act::None, bad: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Program(p) => {
@@ -345,24 +348,26 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![
-                i(g::PASTE, tr("Paste"), Act::Paste(*id)),
-                i(g::COPY, tr("Copy"), Act::StashCopy(*id)),
-                i(if x.pinned { g::UNPIN } else { g::PIN }, if x.pinned { tr("Unpin") } else { tr("Keep") }, Act::StashPin(*id)),
+                ik(g::PASTE, tr("Paste"), "Enter", Act::Paste(*id)),
+                ik(g::COPY, tr("Copy"), "Ctrl+C", Act::StashCopy(*id)),
+                ik(if x.pinned { g::UNPIN } else { g::PIN }, if x.pinned { tr("Unpin") } else { tr("Keep") }, "Ctrl+P", Act::StashPin(*id)),
                 None,
             ];
             match &x.kind {
                 StashKind::Files(f) => {
-                    v.push(i(g::COPY, tr("Copy the path"), Act::StashCopyPath(*id)));
+                    if !f.is_empty() {
+                        v.push(i(g::FILE, tr("Copy the path"), Act::StashCopyPath(*id)));
+                    }
                     if let Some(f) = f.first() {
                         v.push(i(g::WINDOW, tr("Open"), Act::Url(f.clone())));
                         v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())));
                     }
                 }
                 StashKind::Image(p) => {
-                    v.push(i(g::COPY, tr("Copy the path"), Act::StashCopyPath(*id)));
+                    v.push(i(g::FILE, tr("Copy the path"), Act::StashCopyPath(*id)));
                     v.extend([i(g::WINDOW, tr("Open"), Act::Url(p.clone())), i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]);
                     if st.reads == Some(true) {
-                        v.push(i(g::TEXT, tr("Copy the text in it"), Act::Words(p.clone())));
+                        v.push(ik(g::TEXT, tr("Copy the text in it"), "Ctrl+T", Act::Words(p.clone())));
                     }
                 }
                 StashKind::Text(_) if x.color().is_some() => v.extend(x.color().into_iter().flat_map(|c| [c.css_rgb(), c.css_hsl()]).map(|t| i(g::COPY, &t, Act::Copy(t.clone())))),
@@ -370,14 +375,32 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                     v.push(i(g::DOWNLOAD, tr("Download"), Act::StashDownload(*id)));
                     v.extend(x.link().map(|l| i(g::GLOBE, tr("Open link"), Act::Url(l.into()))));
                 }
+                StashKind::Text(_) if x.path().is_some() => {
+                    v.push(i(g::FILE, tr("Copy the path"), Act::StashCopyPath(*id)));
+                }
                 _ => {}
             }
+            v.push(ik(g::SEE, if st.peek && st.clips.get(st.selected) == Some(id) { tr("Back") } else { tr("Enlarge") }, "Space", Act::PeekItem(*id)));
             if v.last().is_some_and(|l| l.is_some()) {
                 v.push(None);
             }
-            v.push(bad(g::DELETE, tr("Delete"), Act::StashDelete(*id)));
+            v.push(bad(g::CLOCK, tr("Delete recent…"), Act::Open(What::Menu(Menu::StashRecent))));
+            v.push(badk(g::DELETE, tr("Delete"), "Del", Act::StashDelete(*id)));
+            v.push(badk(g::DELETE, tr("Clear everything"), "Ctrl+Shift+Del", Act::StashClear));
             v
         }
+        Menu::StashRecent => vec![
+            says(QUESTION, tr("Delete recent…").into()),
+            says(NOTE, tr("What you keep stays").into()),
+            None,
+            bad(g::CLOCK, tr("Last 5 minutes"), Act::StashClearRecent(5 * 60)),
+            bad(g::CLOCK, tr("Last 15 minutes"), Act::StashClearRecent(15 * 60)),
+            bad(g::CLOCK, tr("Last 30 minutes"), Act::StashClearRecent(30 * 60)),
+            bad(g::CLOCK, tr("Last hour"), Act::StashClearRecent(60 * 60)),
+            bad(g::CLOCK, tr("Last 24 hours"), Act::StashClearRecent(24 * 60 * 60)),
+            None,
+            i(g::CLOSE, tr("Cancel"), Act::None),
+        ],
     }
 }
 
@@ -436,7 +459,10 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let w = v.iter().flatten().map(|i| match i.glyph {
         QUESTION => sh.measure(&i.label, 13.0, 600, None).0 - 28.0,
         NOTE => sh.measure(&i.label, 12.0, 400, None).0 - 28.0,
-        _ => sh.measure(&i.label, 13.0, 400, None).0,
+        _ => {
+            let extra = if i.keys.is_empty() { 0.0 } else { sh.measure(i.keys, 10.5, 600, None).0 + 28.0 };
+            sh.measure(&i.label, 13.0, 400, None).0 + extra
+        }
     });
     let cols = columns(m);
     let w = w.fold(if cols > 1 { 0.0 } else { 120.0 }, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
@@ -490,6 +516,13 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
+        if !i.keys.is_empty() {
+            let kw = ui.p.measure(i.keys, 10.5, 600) + 12.0;
+            let kb = q.cut_right(kw).center(kw, 20.0);
+            ui.plate(kb, 5.0, c.track);
+            ui.center(i.keys, kb, 10.5, 600, c.dim);
+            q.cut_right(10.0);
+        }
         ui.text(&i.label, q, 13.0, 400, col);
     }
 }

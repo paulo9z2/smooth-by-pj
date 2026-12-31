@@ -5,8 +5,15 @@ those who use Smooth: what they will notice, in plain words.
 
 ## 0.7.1
 
-### Fixed
+### New
 
+- The clipboard list shows where an item came from, its type and useful details. Pictures can show their text without opening a separate OCR action.
+- Clipboard actions include copying file paths, previewing any item, clearing recent entries while keeping pinned items, and keyboard shortcuts.
+- Media downloads use the Windows Downloads folder, run quietly, avoid downloading whole playlists by default, and report errors instead of failing silently.
+- Privacy settings explain the 400 MB picture and 1.5 MB text size caps; the history limit can be unlimited without removing those caps.
+- Windows packages include a portable ZIP and a setup executable that installs for the current user.
+
+### Fixed
 - Notifications show in the pill at once again. In 0.7.0 they could come many seconds late, or only with the next one.
 - A click on a notification of Discord, and of many other programs made with Electron, leads to the chat it is about. Until
   now it only brought their window to the front.

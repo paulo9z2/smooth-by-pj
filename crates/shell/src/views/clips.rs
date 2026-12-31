@@ -289,9 +289,8 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     let mut a = a.inset(12.0, 12.0);
     let mut row = a.cut_bottom(36.0);
     let mut more = vec![(g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
-    let path_like = matches!(&i.kind, StashKind::Text(t) if std::path::Path::new(t.trim()).exists());
-    if matches!(i.kind, StashKind::Image(_) | StashKind::Files(_)) || path_like {
-        more.push((g::COPY, tr("Copy the path"), Act::StashCopyPath(i.id)));
+    if matches!(&i.kind, StashKind::Image(_)) || matches!(&i.kind, StashKind::Files(f) if !f.is_empty()) || i.path().is_some() {
+        more.push((g::FILE, tr("Copy the path"), Act::StashCopyPath(i.id)));
     }
     match &i.kind {
         StashKind::Image(p) => {
@@ -308,24 +307,109 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     }
     more.push(if i.pinned { (g::UNPIN, tr("Unpin"), Act::StashPin(i.id)) } else { (g::PIN, tr("Keep"), Act::StashPin(i.id)) });
     more.push((g::DELETE, tr("Delete"), Act::StashDelete(i.id)));
+    let paste_w = (ui.p.measure(tr("Paste"), 13.0, 600) + 32.0).max(88.0);
+    let split = more.len() as f32 * 36.0 + 6.0 + paste_w > row.w;
+    let mut icons = if split { row.center(row.w.min(more.len() as f32 * 36.0), 36.0) } else { row };
     for (glyph, label, act) in more.into_iter().rev() {
-        ui.icon_button(row.cut_right(36.0).center(34.0, 34.0), glyph, label, act).tip = Some(label.into());
+        ui.icon_button(icons.cut_right(36.0).center(34.0, 34.0), glyph, label, act).tip = Some(label.into());
     }
-    row.cut_right(6.0);
+    if split {
+        a.cut_bottom(6.0);
+        row = a.cut_bottom(36.0);
+    } else {
+        row = icons;
+        row.cut_right(6.0);
+    }
     ui.button(row, None, tr("Paste"), Kind::Primary, Act::Paste(i.id));
-    a.cut_bottom(10.0);
-
-    let mut facts = vec![ago(st, i.at), about(i)];
-    if let Some(p) = i.picture.filter(|p| p.bytes > 0) {
-        facts.push(bytes(p.bytes));
-    }
-    facts.retain(|f| !f.is_empty());
-    ui.center(&facts.join(" · "), a.cut_bottom(18.0), 11.5, 400, c.dim);
-    if !matches!(i.kind, StashKind::Text(_)) {
-        let line = a.cut_bottom(22.0);
-        ui.p.verbatim(|| ui.center(&title(i), line, 14.0, 600, c.text));
-    }
     a.cut_bottom(8.0);
+
+    if st.peek {
+        let mut facts = vec![ago(st, i.at), about(i)];
+        if let Some(p) = i.picture.filter(|p| p.bytes > 0) {
+            facts.push(bytes(p.bytes));
+        }
+        facts.retain(|f| !f.is_empty());
+        ui.center(&facts.join(" · "), a.cut_bottom(18.0), 11.5, 400, c.dim);
+        if !matches!(i.kind, StashKind::Text(_)) {
+            let line = a.cut_bottom(22.0);
+            ui.p.verbatim(|| ui.center(&title(i), line, 14.0, 600, c.text));
+        }
+        a.cut_bottom(8.0);
+    } else {
+        if matches!(i.kind, StashKind::Image(_)) && st.reads == Some(true) {
+            let ocr = st.ocr.get(&i.id).and_then(|o| o.as_ref());
+            let box_r = a.cut_bottom(40.0);
+            let (text, col) = match ocr {
+                Some(Ok(t)) if !t.trim().is_empty() => (t.trim(), c.text),
+                Some(Ok(_)) => (tr("No text in this picture"), c.faint),
+                Some(Err(_)) => (tr("Windows could not read this picture"), c.faint),
+                None => ("…", c.faint),
+            };
+            ui.plate(box_r, 8.0, c.well);
+            if let Some(Ok(t)) = ocr.filter(|r| r.as_ref().is_ok_and(|s| !s.trim().is_empty())) {
+                ui.spot(box_r, tr("Copy the text in it"), 8.0, Act::Copy(t.clone())).tip = Some(tr("Copy the text in it").into());
+            }
+            let inner = box_r.inset(8.0, 4.0);
+            ui.p.clip(inner);
+            ui.p.verbatim(|| ui.p.text(text, inner, TextStyle { size: 11.5, weight: 400, align: Align::Left, color: col, wrap: true }));
+            ui.p.unclip();
+            ui.text(tr("Text in image"), a.cut_bottom(18.0), 11.0, 600, c.faint);
+            a.cut_bottom(8.0);
+        }
+        let mut meta: Vec<(&'static str, String)> = vec![];
+        match &i.kind {
+            StashKind::Image(_) => {
+                if !i.source.is_empty() {
+                    meta.push((tr("Source"), i.source.clone()));
+                }
+                if let Some(p) = i.picture {
+                    meta.push((tr("Dimensions"), smooth_core::i18n::together(format!("{} × {}", p.w, p.h))));
+                }
+                meta.push((tr("Type"), tr("PNG image").into()));
+                if let Some(p) = i.picture.filter(|p| p.bytes > 0) {
+                    meta.push((tr("Size"), bytes(p.bytes)));
+                }
+            }
+            StashKind::Text(t) => {
+                if !i.source.is_empty() {
+                    meta.push((tr("Source"), i.source.clone()));
+                }
+                if let Some(col) = i.color() {
+                    meta.push((tr("Type"), tr("Colours").into()));
+                    meta.push(("RGB", col.css_rgb()));
+                } else if i.link().is_some() {
+                    meta.push((tr("Type"), tr("Link").into()));
+                } else {
+                    meta.push((tr("Type"), tr("Text").into()));
+                    meta.push((tr("Characters"), t.chars().count().to_string()));
+                    meta.push((tr("Lines"), t.lines().count().max(1).to_string()));
+                }
+            }
+            StashKind::Files(f) => {
+                if !i.source.is_empty() {
+                    meta.push((tr("Source"), i.source.clone()));
+                }
+                meta.push((tr("Type"), if f.len() > 1 { format!("{} {}", f.len(), tr("Files")) } else { tr("File").into() }));
+            }
+            StashKind::Code { from, .. } => {
+                if !from.is_empty() {
+                    meta.push((tr("Source"), from.clone()));
+                }
+                meta.push((tr("Type"), tr("Code").into()));
+            }
+        }
+        for (k, v) in meta.into_iter().rev() {
+            let mut r = a.cut_bottom(18.0);
+            let vw = ui.p.measure(&v, 11.5, 600).min(r.w * 0.62);
+            ui.p.verbatim(|| ui.right(&v, r.cut_right(vw), 11.5, 600, c.text));
+            r.cut_right(8.0);
+            ui.text(k, r, 11.5, 400, c.dim);
+        }
+        ui.p.fill(rect(a.x, a.bottom() - 1.0, a.w, 1.0), 0.0, c.line);
+        a.cut_bottom(2.0);
+        ui.text(tr("Metadata"), a.cut_bottom(18.0), 11.0, 600, c.faint);
+        a.cut_bottom(8.0);
+    }
 
     let s = ui.spot(a, if st.peek { tr("Back") } else { tr("Enlarge") }, 12.0, Act::Peek);
     s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));

@@ -1472,7 +1472,7 @@ impl App {
                 }
                 return;
             }
-            _ if self.clips_key(k, ctrl) => return,
+            _ if self.clips_key(k, ctrl, shift) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_LEFT | VK_RIGHT if searching && !menu && !ctrl && !shift && self.search_side(k) => return,
             // The letters stand in rows, other menus are read down.

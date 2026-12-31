@@ -34,11 +34,15 @@ static WATCH: AtomicU32 = AtomicU32::new(0);
 pub fn stop() {
     WATCH.fetch_add(1, Relaxed);
 }
+/// The user's Downloads folder, following any Windows folder redirection.
+pub fn dir() -> Option<PathBuf> {
+    crate::apps::known_dir(&FOLDERID_Downloads)
+}
 /// Sleeps until a name in the folder changes.
 pub fn watch(post: Post<Download>) {
     let me = WATCH.fetch_add(1, Relaxed) + 1;
     crate::util::thread("downloads", move || {
-        let Some(dir): Option<PathBuf> = crate::apps::known_dir(&FOLDERID_Downloads) else { return };
+        let Some(dir) = dir() else { return };
         let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
         let Ok(folder) = (unsafe { CreateFileW(&HSTRING::from(dir.as_os_str()), FILE_LIST_DIRECTORY.0, share, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None) }) else { return };
         // Windows wants it aligned like this.

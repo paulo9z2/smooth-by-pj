@@ -117,6 +117,8 @@ pub enum Menu {
     /// How much of the limits is on the bar.
     Limits,
     Stash(u64),
+    /// Windows of time for clearing recent unpinned clipboard entries.
+    StashRecent,
     /// Whoever sent a notification, or only flashed.
     Sender(String, bool),
     /// A program that may have nothing but its icon in the notification area.
@@ -313,10 +315,14 @@ pub enum Act {
     StashPin(u64),
     StashDelete(u64),
     StashClear,
+    /// Remove unpinned clipboard entries copied within the last `i64` seconds.
+    StashClearRecent(i64),
     /// Copy the words in a picture.
     Words(String),
     /// Look at what is selected in the list with all the room there is, or go back to the list.
     Peek,
+    /// Open the preview for the item whose menu was opened.
+    PeekItem(u64),
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
@@ -764,6 +770,8 @@ pub struct State {
     pub peek: bool,
     /// Whether Windows can read words in pictures; asked when it first matters.
     pub reads: Option<bool>,
+    /// Cached OCR text per stash item id (`None` while running).
+    pub ocr: HashMap<u64, Option<Result<String, String>>>,
     pub screen_day: i64,
     /// The network whose password is asked for.
     pub wifi_ask: Option<String>,
@@ -956,6 +964,7 @@ impl State {
             selected: 0,
             peek: false,
             reads: None,
+            ocr: HashMap::new(),
             screen_day: 0,
             wifi_ask: None,
             wifi_show: false,

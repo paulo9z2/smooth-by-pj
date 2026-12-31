@@ -73,10 +73,13 @@ pub enum Msg {
     /// Pictures dropped on the bar that were no files, and the text that came with them.
     Brought(Vec<Copied>, Option<String>),
     Downloaded(os::downloads::Download),
+    MediaDownloaded(Result<os::downloads::Download, String>),
     /// Can Windows read words in pictures?
     Reads(bool),
     /// The words in a picture, or what went wrong.
     Words(Result<String, String>),
+    /// Cached OCR result for the preview pane of a stash item.
+    OcrCached(u64, Result<String, String>),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
     /// It has been let go; `true` when somebody took it.
@@ -198,6 +201,8 @@ pub struct Copied {
     pub picture: Option<Picture>,
     /// A small version of a screenshot, to show at once.
     pub small: Option<Pixels>,
+    /// Short name of the program that owned the clipboard.
+    pub source: String,
 }
 
 /// Reads what was copied, when told that something was. Programs may take their time to hand it over,
@@ -218,13 +223,14 @@ pub fn clips(link: &Link) -> Sender<()> {
             }
             // Asked first: the program may be gone once its picture has been read.
             let from = os::clipboard::owner_program().unwrap_or_default();
+            let source = os::util::file_stem(&from);
             let shot = || is_shot(&from, os::keys::since_snip());
-            let plain = |kind| Some(Copied { kind, picture: None, small: None });
+            let plain = |kind| Some(Copied { kind, picture: None, small: None, source: source.clone() });
             let c = os::clipboard::read_changed(reader, &mut sequence).and_then(|c| match c {
                 os::clipboard::Clip::Text(t) => plain(StashKind::Text(t)),
                 os::clipboard::Clip::Files(f) => plain(StashKind::Files(f)),
-                os::clipboard::Clip::Image(p) => keep_picture(&p, None, shot()),
-                os::clipboard::Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), shot()),
+                os::clipboard::Clip::Image(p) => keep_picture(&p, None, shot(), source.clone()),
+                os::clipboard::Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), shot(), source.clone()),
             });
             if let Some(c) = c {
                 link.send(Msg::Copied(c));
@@ -240,7 +246,7 @@ pub fn bring(link: &Link, pictures: Vec<Vec<u8>>, text: Option<String>) {
         let one = |b: &Vec<u8>| {
             let png = b.starts_with(b"\x89PNG").then_some(&b[..]);
             // Never a screenshot, whatever was pressed a moment ago.
-            keep_picture(&os::image::decode(b, 0).ok()?, png, false)
+            keep_picture(&os::image::decode(b, 0).ok()?, png, false, String::new())
         };
         link.send(Msg::Brought(pictures.iter().filter_map(one).collect(), text));
     });
@@ -249,7 +255,7 @@ pub fn bring(link: &Link, pictures: Vec<Vec<u8>>, text: Option<String>) {
 pub const BIG: u32 = 720;
 /// Save a picture that was copied. It gets a name that says something wherever it is dragged to, in a
 /// folder of its own.
-fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied> {
+fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool, source: String) -> Option<Copied> {
     let dir = data_dir().join("stash");
     // The same picture gets the same name, so copying it twice keeps it once.
     let sum = p.bgra.as_chunks::<8>().0.iter().fold(p.w as u64 * 31 + p.h as u64, |h, c| (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95));
@@ -276,6 +282,7 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied> {
         picture: Some(Picture { w: p.w, h: p.h, bytes: bytes as u64, shot }),
         small: shot.then(|| p.shrink((p.w as f32 * k) as u32, (p.h as f32 * k) as u32)),
         kind: StashKind::Image(path.to_string_lossy().into_owned()),
+        source,
     })
 }
 
@@ -287,26 +294,41 @@ pub fn words(link: &Link, path: String) {
     let link = link.clone();
     thread("words", move || link.send(Msg::Words(os::ocr::read(&path).map(|l| read_text(&l)).map_err(|e| e.message()))));
 }
-
-/// Download the media at an address with yt-dlp, into the Downloads folder. The result is reported like any other download.
-pub fn download_media(link: &Link, url: String) {
+pub fn read_ocr(link: &Link, id: u64, path: String) {
     let link = link.clone();
+    thread("ocr-preview", move || link.send(Msg::OcrCached(id, os::ocr::read(&path).map(|l| read_text(&l)).map_err(|e| e.message()))));
+}
+
+/// Download the media at an address with yt-dlp, into the Downloads folder. The result is reported back to the interface.
+pub fn download_media(link: &Link, url: String) {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+    let link = link.clone();
+    let last_line = |b: &[u8]| String::from_utf8_lossy(b).lines().map(str::trim).rfind(|l| !l.is_empty()).map(str::to_string);
     thread("download-media", move || {
-        let downloads = std::env::var("USERPROFILE").map(|u| std::path::PathBuf::from(u).join("Downloads")).unwrap_or_else(|_| std::path::PathBuf::from("Downloads"));
-        let _ = std::fs::create_dir_all(&downloads);
-        let template = downloads.join("%(title)s.%(ext)s");
-        let output = std::process::Command::new("yt-dlp")
-            .args(["--no-progress", "--print", "after_move:filepath", "-o", template.to_string_lossy().as_ref(), &url])
-            .output();
-        if let Ok(o) = output {
-            if o.status.success() {
-                let path = String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.trim().is_empty()).last().map(str::trim).unwrap_or("").to_string();
-                if !path.is_empty() {
-                    let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                    link.send(Msg::Downloaded(os::downloads::Download { path, bytes }));
-                }
-            }
+        let Some(downloads) = os::downloads::dir().or_else(|| std::env::var_os("USERPROFILE").map(|u| PathBuf::from(u).join("Downloads"))) else {
+            return link.send(Msg::MediaDownloaded(Err("Downloads folder was not found".into())));
+        };
+        if let Err(e) = std::fs::create_dir_all(&downloads) {
+            return link.send(Msg::MediaDownloaded(Err(e.to_string())));
         }
+        let template = downloads.join("%(title)s.%(ext)s");
+        let output = Command::new("yt-dlp")
+            .args(["--no-progress", "--no-playlist", "--encoding", "utf-8", "--print", "after_move:filepath", "-o", template.to_string_lossy().as_ref(), "--", &url])
+            .env("PYTHONIOENCODING", "utf-8")
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .stdin(Stdio::null())
+            .output();
+        let result = match output {
+            Ok(o) if o.status.success() => match last_line(&o.stdout) {
+                Some(path) => Ok(os::downloads::Download { bytes: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0), path }),
+                None => Err(last_line(&o.stderr).unwrap_or_else(|| "No file was downloaded".into())),
+            },
+            Ok(o) => Err(last_line(&o.stderr).or_else(|| last_line(&o.stdout)).unwrap_or_else(|| format!("yt-dlp exited with {}", o.status))),
+            Err(e) => Err(e.to_string()),
+        };
+        link.send(Msg::MediaDownloaded(result));
     });
 }
 

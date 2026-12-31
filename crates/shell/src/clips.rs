@@ -108,7 +108,11 @@ impl App {
             }
         }
         self.keep_as(c.kind, c.picture);
-        let Some(id) = self.st.stash.items.first().map(|i| i.id) else { return };
+        let Some(first) = self.st.stash.items.first_mut() else { return };
+        if !c.source.is_empty() {
+            first.source = c.source;
+        }
+        let id = first.id;
         if editing {
             self.sketch = Some(id);
         } else if let Some(p) = c.small.filter(|_| shot) {
@@ -129,6 +133,22 @@ impl App {
     /// A download is complete: offer it, to be opened or dragged away.
     pub fn downloaded(&mut self, d: smooth_platform::downloads::Download) {
         if !self.st.cfg.alerts.downloads || self.quiet() || !self.st.cfg.alerts.in_pill {
+            return;
+        }
+        self.show_download(d);
+    }
+    /// An explicit media download finished (or failed): report regardless of passive download alerts.
+    pub fn media_downloaded(&mut self, r: Result<smooth_platform::downloads::Download, String>) {
+        match r {
+            Ok(d) => self.show_download(d),
+            Err(e) => self.say(tr("That did not work"), &e),
+        }
+    }
+    fn show_download(&mut self, d: smooth_platform::downloads::Download) {
+        let now = Instant::now();
+        let key = d.path.strip_prefix(r"\\?\").unwrap_or(&d.path).replace('/', "\\").to_lowercase();
+        self.recent_downloads.retain(|_, at| now.saturating_duration_since(*at) < Duration::from_secs(10));
+        if self.recent_downloads.insert(key, now).is_some() {
             return;
         }
         // Only what is in the list can be dragged out of it.
@@ -164,6 +184,7 @@ impl App {
                 }
             }
         }
+        self.st.ocr.retain(|id, _| self.st.stash.get(*id).is_some());
         if self.st.shot.is_some_and(|s| self.st.stash.get(s.id).is_none()) {
             self.drop_shot();
         }
@@ -194,6 +215,20 @@ impl App {
 
     // The list.
 
+    /// Fetch OCR text once for the currently selected image in Clips.
+    pub fn want_ocr(&mut self) {
+        if self.panel() != Some(&What::Clips) || self.st.reads != Some(true) {
+            return;
+        }
+        let Some(id) = self.st.clips.get(self.st.selected).copied() else { return };
+        if self.st.ocr.contains_key(&id) {
+            return;
+        }
+        let Some(StashKind::Image(path)) = self.st.stash.get(id).map(|i| &i.kind) else { return };
+        let path = path.clone();
+        self.st.ocr.insert(id, None);
+        crate::jobs::read_ocr(&self.link, id, path);
+    }
     /// Look up what the list shows, and stay with what was selected.
     pub fn list_clips(&mut self) {
         let st = &mut self.st;
@@ -201,6 +236,7 @@ impl App {
         st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
         let at = on.and_then(|o| st.clips.iter().position(|c| *c == o));
         st.selected = at.unwrap_or(st.selected.min(st.clips.len().saturating_sub(1)));
+        self.want_ocr();
         self.dirty |= topic::LISTS;
     }
     pub fn open_clips(&mut self) {
@@ -237,11 +273,12 @@ impl App {
         let Some(Act::Paste(id)) = self.screens.iter().find(|s| s.input == h).and_then(|s| s.spot(slot, place)).map(|(s, _)| s.act.clone()) else { return };
         if let Some(i) = self.st.clips.iter().position(|c| *c == id).filter(|i| *i != self.st.selected) {
             self.st.selected = i;
+            self.want_ocr();
             self.dirty |= topic::VIEW;
         }
     }
     /// The keyboard in the list; `false` when the key means nothing there.
-    pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool) -> bool {
+    pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         if self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() {
             return false;
         }
@@ -273,9 +310,14 @@ impl App {
                     VK_RETURN if ctrl => Act::StashCopy(id),
                     VK_RETURN => Act::Paste(id),
                     VK_P if ctrl => Act::StashPin(id),
+                    VK_T if ctrl && self.st.reads == Some(true) => match self.st.stash.get(id).map(|i| &i.kind) {
+                        Some(StashKind::Image(p)) => Act::Words(p.clone()),
+                        _ => return false,
+                    },
                     VK_SPACE if !ctrl && self.st.draft(Field::Clips).is_empty() => Act::Peek,
                     // These belong to the text of the search as long as they can do something there.
                     VK_C if ctrl && text.is_none_or(|t| t.selected().is_empty()) => Act::StashCopy(id),
+                    VK_DELETE if ctrl && shift => Act::StashClear,
                     VK_DELETE if text.is_none_or(|t| t.selected().is_empty() && t.caret == t.len()) => Act::StashDelete(id),
                     _ => return false,
                 };
@@ -286,6 +328,7 @@ impl App {
             }
         };
         self.st.selected = to;
+        self.want_ocr();
         self.reveal = true;
         self.dirty |= topic::VIEW;
         true
@@ -327,16 +370,29 @@ impl App {
     pub fn copy_item_path(&mut self, id: u64) {
         let Some(item) = self.st.stash.get(id).cloned() else { return };
         let text = match &item.kind {
-            StashKind::Image(p) => format!("\"{}\"", p),
-            StashKind::Files(f) => f.iter().map(|p| format!("\"{}\"", p)).collect::<Vec<_>>().join("\n"),
-            StashKind::Text(t) => {
-                let t = t.trim();
-                if std::path::Path::new(t).exists() { format!("\"{}\"", t) } else { return }
+            StashKind::Image(p) => {
+                if !std::path::Path::new(p).exists() {
+                    self.say(tr("It is no longer there"), tr("The file was moved or deleted"));
+                    return;
+                }
+                vault::lend(p);
+                format!("\"{p}\"")
             }
+            StashKind::Files(f) if !f.is_empty() => {
+                f.iter().for_each(|p| vault::lend(p));
+                f.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join("\n")
+            }
+            StashKind::Text(_) => match item.path() {
+                Some(p) => {
+                    vault::lend(p);
+                    format!("\"{p}\"")
+                }
+                None => return,
+            },
             _ => return,
         };
         if self.copy(&text) {
-            self.keep(item.kind.clone());
+            self.keep(item.kind);
             self.close(true);
             self.say(tr("Copied"), &text);
         }

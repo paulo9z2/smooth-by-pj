@@ -1352,6 +1352,7 @@ fn privacy(l: &mut List) {
         &tr("And up to {} pictures").replace("{}", &pics),
         picks!(cfg.feeds.remember, feeds.remember; "50" => 50, "150" => 150, "500" => 500, tr("Unlimited") => 0),
     );
+    l.note(tr("Size caps still apply: up to 400 MB for pictures and 1.5 MB for text."));
     l.section(tr("What goes online"));
     l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
     l.note(tr("Lyrics come from lrclib.net, also only if you switch them on. It is told the title and the artist of each song, once."));

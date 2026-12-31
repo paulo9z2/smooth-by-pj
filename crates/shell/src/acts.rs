@@ -383,9 +383,22 @@ impl App {
             }
             Act::Words(path) => {
                 self.close(true);
-                jobs::words(&self.link, path);
+                let cached = self.st.stash.items.iter().find(|i| matches!(&i.kind, StashKind::Image(p) if p == &path)).and_then(|i| self.st.ocr.get(&i.id)?.clone());
+                match cached {
+                    Some(res) => self.words(res),
+                    None => jobs::words(&self.link, path),
+                }
             }
             Act::Peek => self.peek(),
+            Act::PeekItem(id) => {
+                if let Some(at) = self.st.clips.iter().position(|item| *item == id) {
+                    if self.st.peek && self.st.clips.get(self.st.selected) != Some(&id) {
+                        self.st.peek = false;
+                    }
+                    self.st.selected = at;
+                    self.peek();
+                }
+            }
             Act::Sort(s) => self.sort_clips(s),
             Act::Edit(p) => self.draw_on(p),
             Act::StashPin(id) => {
@@ -400,6 +413,10 @@ impl App {
             }
             Act::StashClear => {
                 let gone = self.st.stash.clear();
+                self.forget_pictures(gone);
+            }
+            Act::StashClearRecent(secs) => {
+                let gone = self.st.stash.clear_recent(util::now(), secs);
                 self.forget_pictures(gone);
             }
             Act::TodoDone(i) => {

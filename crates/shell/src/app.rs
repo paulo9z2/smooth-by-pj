@@ -363,6 +363,8 @@ pub struct App {
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
+    /// Recently announced downloads, so the folder watcher and yt-dlp do not announce the same file twice.
+    pub recent_downloads: HashMap<String, Instant>,
     /// How many times in a row the screens could not be set up.
     failed: u32,
     /// How often in a row not everything could be painted.
@@ -540,6 +542,7 @@ impl App {
             sings: false,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
+            recent_downloads: HashMap::new(),
             failed: 0,
             unpainted: 0,
             told: None,
@@ -1732,6 +1735,7 @@ impl App {
             Msg::Copied(c) => self.copied(c),
             Msg::Brought(all, text) => self.brought(all, text),
             Msg::Downloaded(d) => self.downloaded(d),
+            Msg::MediaDownloaded(r) => self.media_downloaded(r),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::Unheard(id) => {
@@ -1842,9 +1846,16 @@ impl App {
             }
             Msg::Reads(yes) => {
                 st.reads = Some(yes);
+                self.want_ocr();
                 self.dirty |= topic::LISTS;
             }
             Msg::Words(found) => self.words(found),
+            Msg::OcrCached(id, found) => {
+                if st.stash.get(id).is_some() {
+                    st.ocr.insert(id, Some(found));
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Msg::Weather(turn, _) if !jobs::WEATHER.counts(turn) => {}
             Msg::Towns(turn, _) | Msg::Here(turn, _) if !jobs::TOWNS.counts(turn) => {}
             Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}

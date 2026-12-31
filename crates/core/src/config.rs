@@ -1431,7 +1431,10 @@ impl Config {
         self.home.break_minutes = self.home.break_minutes.clamp(0, 60);
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
-        self.feeds.remember = self.feeds.remember.clamp(0, 1000);
+        self.feeds.remember = match self.feeds.remember {
+            0 => 0,
+            n => n.clamp(10, 1000),
+        };
     }
     /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip
     /// must not throw away what is in use.
@@ -1902,5 +1905,10 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn remember_allows_unlimited_and_avoids_zero_pictures() {
+        let r = |n| Config::parse(&format!("[feeds]\nremember = {n}")).feeds.remember;
+        assert_eq!([0, 1, 2, 9, 10, 50, 5000].map(r), [0, 10, 10, 10, 10, 50, 1000]);
     }
 }
