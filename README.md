@@ -1,12 +1,13 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://raw.githubusercontent.com/paulo9z2/smooth-by-pj/main/dist/Smooth-0.7.1-Setup-x64.exe">Setup x64</a> &middot; <a href="https://raw.githubusercontent.com/paulo9z2/smooth-by-pj/main/dist/Smooth-0.7.1-Portable-x64.exe">Portable x64</a> &middot; <a href="https://raw.githubusercontent.com/paulo9z2/smooth-by-pj/main/dist/Smooth-0.7.1-Portable-x64.zip">Portable ZIP</a> &middot; <a href="https://discord.gg/ypYdthMUR6">Discord</a> &middot; <a href="CHANGELOG.md">What is new</a></p>
+<p align="center"><a href="https://github.com/paulo9z2/smooth-by-pj/releases/latest/download/Smooth-Standalone-x64.exe">Download standalone x64 (.exe)</a> &middot; <a href="https://github.com/paulo9z2/smooth-by-pj/releases">All releases</a> &middot; <a href="https://discord.gg/ypYdthMUR6">Discord</a> &middot; <a href="CHANGELOG.md">What is new</a></p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
-Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
-written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
+Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is distributed as one standalone
+Windows executable: download the `.exe` and run it, with no installer, ZIP extraction, sidecar files or bundled runtime required.
+It is one native program written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
 > **State: 0.7, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
