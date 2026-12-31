@@ -31,6 +31,10 @@ The changes currently maintained in this repository include:
 
 This list is intentionally conservative. It describes changes made in this downstream repository and does not imply that every inherited feature was independently implemented or redesigned here. More changes will be documented as they are actually made and validated.
 
+## Upstream integration policy
+
+I will only propose or move the Smooth by PJ changes into the original [fursonek/smooth](https://github.com/fursonek/smooth) repository when I am personally confident that my variant is fully usable and stable. Until that point, development, testing, fixes and releases will remain in this separate downstream repository. I will not treat a successful build or an individual working feature as proof that the whole variant is ready for upstream integration. Stability and day-to-day usability come first.
+
 ## Download and run
 
 <https://github.com/paulo9z2/smooth-by-pj/releases/latest>
@@ -40,9 +44,9 @@ Download **`Smooth-0.7.2-Standalone-x64.exe`** for this version (or the correspo
 Useful command-line options:
 
 ```powershell
-Smooth-Standalone-x64.exe --try       # Run beside the Windows taskbar without taking its shortcuts
-Smooth-Standalone-x64.exe             # Run the shell normally
-Smooth-Standalone-x64.exe --restore   # Restore the Windows taskbar if needed
+Smooth-0.7.2-Standalone-x64.exe --try       # Run beside the Windows taskbar without taking its shortcuts
+Smooth-0.7.2-Standalone-x64.exe             # Run the shell normally
+Smooth-0.7.2-Standalone-x64.exe --restore   # Restore the Windows taskbar if needed
 ```
 
 The executable is currently unsigned. Verify its SHA-256 against the checksum published with the corresponding release before running it. Builds and release assets are maintained in this repository; do not assume that an artifact published here is an upstream artifact.
