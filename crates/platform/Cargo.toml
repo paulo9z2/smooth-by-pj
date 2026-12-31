@@ -9,6 +9,9 @@ license.workspace = true
 
 [dependencies]
 smooth-core.workspace = true
+aes-gcm = "0.10.3"
+sha2 = "0.10"
+zeroize = "1.9.2"
 windows.workspace = true
 windows-core.workspace = true
 windows-collections.workspace = true

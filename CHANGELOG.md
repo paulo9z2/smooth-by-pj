@@ -3,6 +3,15 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.2
+
+### New
+- The local clipboard stash and retained images are encrypted with AES-256-GCM. The key is protected with Windows DPAPI for the current user profile.
+- The Windows x64 standalone executable is available as a versioned, single-file build.
+
+### Fixed
+- Clipboard stash writes now fail closed if encryption fails instead of saving unencrypted data.
+
 ## 0.7.1
 
 ### New
