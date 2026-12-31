@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/paulo9z2/smooth-by-pj/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center"><a href="https://raw.githubusercontent.com/paulo9z2/smooth-by-pj/main/dist/Smooth-0.7.1-Setup-x64.exe">Setup x64</a> &middot; <a href="https://raw.githubusercontent.com/paulo9z2/smooth-by-pj/main/dist/Smooth-0.7.1-Portable-x64.exe">Portable x64</a> &middot; <a href="https://raw.githubusercontent.com/paulo9z2/smooth-by-pj/main/dist/Smooth-0.7.1-Portable-x64.zip">Portable ZIP</a> &middot; <a href="https://discord.gg/ypYdthMUR6">Discord</a> &middot; <a href="CHANGELOG.md">What is new</a></p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
@@ -189,8 +189,9 @@ If it differs, do not run the file. If it is the same, you have the published fi
 a [suspected false alarm](https://www.microsoft.com/wdsi/filesubmission), with the name Defender gave. Names that end in `!ml` come from
 machine learning and not from a known virus, but only Microsoft can take the detection back. Please leave Defender switched on.
 
-From 0.6.0 on, each release also carries a proof that GitHub built it from this source:
-`gh attestation verify smooth.exe -R paulo9z2/smooth-by-pj`.
+From 0.6.0 on, the `smooth.exe` asset built by the tagged GitHub release workflow carries proof that GitHub built it from this source:
+`gh attestation verify smooth.exe -R paulo9z2/smooth-by-pj`. The portable ZIP and setup package linked above are separate packaging outputs;
+they are not covered by that attestation. Their SHA-256 hashes are in `dist\SHA256SUMS.txt`.
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.

@@ -60,6 +60,10 @@ pub fn watch(h: isize) {
 
 /// More than this is not something to keep a note of.
 const LONGEST: usize = 200_000;
+/// Reject oversized clipboard payloads before copying them out of another process' memory.
+const TEXT_BYTES: usize = 1_500_000;
+const PICTURE_BYTES: usize = 400_000_000;
+const FORMAT_BYTES: usize = 1024;
 /// Nor are more files than this. A part of them would look like all, and long lists take Windows ever longer.
 const MOST_FILES: u32 = 2_000;
 /// The name under which programs leave a picture as a PNG file.
@@ -69,20 +73,24 @@ const PNG: PCWSTR = w!("PNG");
 /// # Safety
 /// `g` must be a live handle.
 pub unsafe fn text_in(g: HGLOBAL) -> Option<String> {
-    let b = unsafe { copy(g) }?;
+    let b = unsafe { copy(g, TEXT_BYTES) }?;
     let t = crate::util::text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>());
     (!t.trim().is_empty() && t.len() < LONGEST).then_some(t)
 }
-fn bytes(format: u32) -> Option<Vec<u8>> {
-    unsafe { copy(HGLOBAL(GetClipboardData(format).ok()?.0)) }
+fn bytes(format: u32, limit: usize) -> Option<Vec<u8>> {
+    unsafe { copy(HGLOBAL(GetClipboardData(format).ok()?.0), limit) }
 }
-unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
+unsafe fn copy(g: HGLOBAL, limit: usize) -> Option<Vec<u8>> {
     unsafe {
+        let size = GlobalSize(g);
+        if size == 0 || size > limit {
+            return None;
+        }
         let p = GlobalLock(g) as *const u8;
         if p.is_null() {
             return None;
         }
-        let v = std::slice::from_raw_parts(p, GlobalSize(g)).to_vec();
+        let v = std::slice::from_raw_parts(p, size).to_vec();
         let _ = GlobalUnlock(g);
         Some(v)
     }
@@ -127,9 +135,9 @@ fn secret() -> bool {
     let named = |name| Some(unsafe { RegisterClipboardFormatW(name) }).filter(|f| has(*f));
     named(w!("ExcludeClipboardContentFromMonitorProcessing")).is_some()
         || named(w!("Clipboard Viewer Ignore")).is_some()
-        || named(w!("CanIncludeInClipboardHistory")).and_then(bytes).is_some_and(|b| b.first() == Some(&0))
+        || named(w!("CanIncludeInClipboardHistory")).and_then(|f| bytes(f, FORMAT_BYTES)).is_some_and(|b| b.first() == Some(&0))
         // A page cannot mark anything as secret, but Chrome, Edge and the like leave its address.
-        || named(w!("Chromium internal source URL")).and_then(bytes).is_some_and(|b| from_passwords(&b))
+        || named(w!("Chromium internal source URL")).and_then(|f| bytes(f, FORMAT_BYTES)).is_some_and(|b| from_passwords(&b))
 }
 /// Whether an address is a page of Google Password Manager.
 fn from_passwords(url: &[u8]) -> bool {
@@ -147,11 +155,11 @@ fn read_open() -> Option<Clip> {
         }
         // The usual bitmap knows nothing of transparency.
         let png = RegisterClipboardFormatW(PNG);
-        if let Some(b) = has(png).then(|| bytes(png)).flatten().filter(|b| b.starts_with(b"\x89PNG\r\n\x1a\n")) {
+        if let Some(b) = has(png).then(|| bytes(png, PICTURE_BYTES)).flatten().filter(|b| b.starts_with(b"\x89PNG\r\n\x1a\n")) {
             return Some(Clip::Png(b));
         }
         if has(CF_DIB.0 as u32) {
-            return dib(&bytes(CF_DIB.0 as u32)?).map(Clip::Image);
+            return dib(&bytes(CF_DIB.0 as u32, PICTURE_BYTES)?).map(Clip::Image);
         }
         None
     }
