@@ -23,6 +23,7 @@ const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth";
+const TASK: &str = "Smooth";
 
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
@@ -38,20 +39,80 @@ fn starts(entry: &str) -> bool {
 }
 pub fn autostart() -> bool {
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
-    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|e| starts(&e))
+    task_matches(&exe()) || !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|e| starts(&e))
 }
-/// The copy that was to start with Windows is gone or lies elsewhere now: then it is this one. Another copy that is
-/// still there was chosen, and stays.
+fn task_xml() -> Option<String> {
+    let out = Command::new("schtasks.exe").args(["/Query", "/TN", TASK, "/XML"]).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let bytes = &out.stdout;
+    if bytes.starts_with(&[0xff, 0xfe]) {
+        Some(String::from_utf16_lossy(&bytes[2..].chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>()))
+    } else if bytes.starts_with(&[0xfe, 0xff]) {
+        Some(String::from_utf16_lossy(&bytes[2..].chunks_exact(2).map(|b| u16::from_be_bytes([b[0], b[1]])).collect::<Vec<_>>()))
+    } else {
+        Some(String::from_utf8_lossy(bytes).into_owned())
+    }
+}
+fn task_active() -> bool {
+    task_xml().is_some_and(|xml| !xml.to_ascii_lowercase().contains("<enabled>false</enabled>"))
+}
+fn task_matches(path: &Path) -> bool {
+    let Some(xml) = task_xml() else { return false };
+    let lower = xml.to_ascii_lowercase();
+    let command = lower.split("<command>").nth(1).and_then(|s| s.split("</command>").next()).unwrap_or("").trim().trim_matches('"');
+    lower.contains("<logontrigger")
+        && !lower.contains("<enabled>false</enabled>")
+        && !lower.contains("<disallowstartifonbatteries>true</disallowstartifonbatteries>")
+        && !lower.contains("<stopifgoingonbatteries>true</stopifgoingonbatteries>")
+        && command.eq_ignore_ascii_case(&path.to_string_lossy())
+}
+fn ensure_task() -> Done {
+    let path = exe();
+    if task_matches(&path) {
+        return Ok(());
+    }
+    let executable = path.to_string_lossy().replace('\'', "''");
+    let working = path.parent().map(|p| p.to_string_lossy().replace('\'', "''")).unwrap_or_default();
+    let script = format!("$ErrorActionPreference='Stop'; $action=New-ScheduledTaskAction -Execute '{executable}' -WorkingDirectory '{working}'; $trigger=New-ScheduledTaskTrigger -AtLogOn; $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero); $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $principal=New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Highest; Register-ScheduledTask -TaskName '{TASK}' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null; Enable-ScheduledTask -TaskName '{TASK}' | Out-Null");
+    let out = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &script]).creation_flags(CREATE_NO_WINDOW.0).output().map_err(wrong)?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(wrong(String::from_utf8_lossy(&out.stderr).trim()))
+    }
+}
+fn remove_task() {
+    let _ = Command::new("schtasks.exe").args(["/Delete", "/TN", TASK, "/F"]).creation_flags(CREATE_NO_WINDOW.0).output();
+}
+/// Keep the login entry on the exact executable the user just launched. Elevated
+/// copies use a highest-privilege logon task, like Rayclip, so capture keeps working
+/// after a reboot without another UAC prompt.
 pub fn mend_autostart() {
-    if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|e| !starts(&e)) {
-        let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()));
+    if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() || task_active() {
+        if smooth_platform::wins::elevated(std::process::id()) && ensure_task().is_ok() {
+            let _ = util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+        } else if let Some(entry) = util::reg_text(HKEY_CURRENT_USER, RUN, APP) {
+            let current = exe();
+            let (target, _) = smooth_core::removal::split(&entry, |p| Path::new(p).is_file());
+            if !starts(&entry) || Path::new(&target) != current {
+                let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", current.display()));
+            }
+        }
     }
 }
 pub fn set_autostart(on: bool) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        if smooth_platform::wins::elevated(std::process::id()) && ensure_task().is_ok() {
+            util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+            Ok(())
+        } else {
+            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        }
     } else {
+        remove_task();
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
         Ok(())
     }

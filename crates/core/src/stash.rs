@@ -292,6 +292,35 @@ impl Stash {
         self.items.insert(0, new);
         self.trim(image)
     }
+    /// Merge a recoverable older stash without replacing newer entries or losing pins.
+    pub fn merge(&mut self, other: Stash) -> bool {
+        let before = self.items.clone();
+        for item in other.items.into_iter().rev() {
+            if let Some(current) = self.items.iter_mut().find(|i| i.kind == item.kind) {
+                current.at = current.at.max(item.at);
+                current.pinned |= item.pinned;
+                if current.picture.is_none() {
+                    current.picture = item.picture;
+                }
+                if current.source.is_empty() {
+                    current.source = item.source;
+                }
+            } else {
+                let kind = item.kind;
+                let at = item.at;
+                let picture = item.picture;
+                let pinned = item.pinned;
+                let source = item.source;
+                self.push(kind.clone(), at, picture);
+                if let Some(current) = self.items.iter_mut().find(|i| i.kind == kind) {
+                    current.pinned = pinned;
+                    current.source = source;
+                }
+            }
+        }
+        self.items.sort_by_key(|i| std::cmp::Reverse(i.at));
+        self.items != before
+    }
     /// Let go of the oldest ones of a kind while there are too many. The newest always stays.
     fn trim(&mut self, image: bool) -> Vec<String> {
         let most = self.most.unwrap_or(Self::OTHERS);
@@ -406,6 +435,25 @@ mod tests {
         let mut s: Stash = serde_json::from_str(r#"{"items":[{"id":7,"kind":{"Text":"a"}}]}"#).unwrap();
         s.push(StashKind::Text("b".into()), 1, None);
         assert_eq!(s.items.iter().map(|i| i.id).collect::<Vec<_>>(), [8, 7]);
+    }
+    #[test]
+    fn merge_recovers_unique_items_and_preserves_newer_data_and_pins() {
+        let mut current = Stash::default();
+        current.push(StashKind::Text("same".into()), 20, None);
+        current.push(StashKind::Text("new".into()), 30, None);
+        let mut old = Stash::default();
+        old.push(StashKind::Text("same".into()), 10, None);
+        old.items[0].pinned = true;
+        old.push(StashKind::Text("recovered".into()), 5, None);
+        assert!(current.merge(old));
+        assert_eq!(current.items.len(), 3);
+        assert_eq!(current.items[0].kind, StashKind::Text("new".into()));
+        let same = current.items.iter().find(|i| i.kind == StashKind::Text("same".into())).unwrap();
+        assert_eq!(same.at, 20);
+        assert!(same.pinned);
+        assert_eq!(current.items[2].kind, StashKind::Text("recovered".into()));
+        let again = current.clone();
+        assert!(!current.merge(again));
     }
     #[test]
     fn one_flight_per_capture_not_one_per_clipboard_message() {

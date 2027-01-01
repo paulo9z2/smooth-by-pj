@@ -415,6 +415,24 @@ pub fn file(name: &str) -> PathBuf {
     util::data_dir().join(name)
 }
 
+fn load_stash(cfg: &Config) -> smooth_core::stash::Stash {
+    let path = file(STASH);
+    let mut stash: smooth_core::stash::Stash = store::load_with(&path, vault::unseal);
+    stash.most = Some(cfg.feeds.remember);
+    let backup = path.with_extension("bad");
+    let recovered: Option<smooth_core::stash::Stash> = std::fs::read(&backup).and_then(vault::unseal).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    if let Some(recovered) = recovered {
+        if stash.merge(recovered) {
+            if let Ok(plain) = serde_json::to_vec(&stash) {
+                if let Ok(sealed) = vault::seal(plain) {
+                    let _ = smooth_core::store::write_atomic(&path, &sealed);
+                }
+            }
+        }
+    }
+    stash
+}
+
 fn written(path: &Path) -> Option<SystemTime> {
     path.metadata().ok()?.modified().ok()
 }
@@ -447,8 +465,7 @@ impl App {
         st.user = util::user_name();
         st.todos = store::load(&file(TODOS));
         st.own = store::load(&file(OWN));
-        st.stash = store::load_with(&file(STASH), vault::unseal);
-        st.stash.most = Some(st.cfg.feeds.remember);
+        st.stash = load_stash(&st.cfg);
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
         st.contrast = util::contrast();

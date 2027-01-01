@@ -11,6 +11,14 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Fixed
 - Clipboard stash writes now fail closed if encryption fails instead of saving unencrypted data.
+- Recoverable encrypted history moved aside by an older executable is merged back into the active stash, preserving newer entries and pinned items.
+- The startup entry follows the executable that was just launched; elevated autostart uses a highest-privilege logon task so capture resumes after sign-in without repeated UAC prompts.
+
+### Validation notes
+- The 2027-01-01 recovery investigation confirmed a version mismatch: an older 0.7.1 process did not recognize the 0.7.2 AES-GCM stash format and moved it to `stash.bad`. Recovery merged 13 backup entries and 7 active entries into 19 unique items; the backup was retained.
+- The scheduled task was observed as `Ready` and targeting the versioned 0.7.2 standalone executable. A real Windows reboot/logoff cycle has **not** been tested.
+- Clipboard capture still requires Smooth to be running; items copied while it is closed are not captured retroactively. `Win+V`, end-to-end text/image persistence after restart, real OCR behavior, and long-term task stability remain unverified.
+- See [docs/VALIDATION-0.7.2.md](docs/VALIDATION-0.7.2.md) for the complete acceptance checklist and known limits.
 
 ## 0.7.1
 

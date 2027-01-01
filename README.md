@@ -1,4 +1,4 @@
-﻿# Smooth by PJ
+# Smooth by PJ
 
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="Smooth by PJ desktop interface"></p>
 
@@ -26,7 +26,7 @@ The changes currently maintained in this repository include:
 
 - **Standalone distribution:** the release workflow publishes a single Windows x64 executable. Download the `.exe` and run it; no installer, ZIP extraction or separate runtime is required for this distribution.
 - **Clipboard allocation limits:** clipboard text, image and auxiliary-format reads are bounded before copying data into process memory, reducing exposure to unexpectedly large clipboard allocations.
-- **Encrypted local stash:** clipboard stash data and retained image files use AES-256-GCM with a random nonce per write. The random master key is protected by Windows DPAPI and is usable only by the same Windows user/profile; legacy Smooth stash data is still readable and is upgraded as it is saved or accessed.
+- **Persistent encrypted clipboard history:** Smooth captures clipboard changes while its background process is running and stores the stash with AES-256-GCM; the random master key is protected by Windows DPAPI for the same Windows user/profile. When autostart is enabled, an elevated logon task keeps capture running after sign-in. A recoverable `.bad` stash from an older executable is merged back into the current history instead of being discarded.
 - **Separate release pipeline and project documentation:** this repository has its own release page, build artifacts and documentation, distinct from upstream.
 
 This list is intentionally conservative. It describes changes made in this downstream repository and does not imply that every inherited feature was independently implemented or redesigned here. More changes will be documented as they are actually made and validated.
@@ -39,7 +39,7 @@ I will only propose or move the Smooth by PJ changes into the original [fursonek
 
 <https://github.com/paulo9z2/smooth-by-pj/releases/latest>
 
-Download **`Smooth-0.7.2-Standalone-x64.exe`** for this version (or the correspondingly versioned file from a later release). The standalone package is a single executable for Windows 11 x64.
+Download **`Smooth-0.7.2-Standalone-x64.exe`** for this version (or the correspondingly versioned file from a later release). The standalone package is a single executable for Windows 11 x64 and requests administrator privileges because Smooth also manages the Windows shell and elevated applications. Enable **Start with Windows** to keep clipboard capture active after sign-in; the elevated build uses Task Scheduler to start without a UAC prompt each time.
 
 Useful command-line options:
 
